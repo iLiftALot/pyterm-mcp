@@ -1,16 +1,24 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import suppress
+import os
+import sys
+
+# from contextlib import suppress
 from typing import overload
 from uuid import uuid4
 
+import fastmcp
+import iterm2
 from fastmcp import Context, FastMCP
-from iterm2.rpc import RPCException
-from iterm2_api_wrapper import CommandExecutionStatus, get_shared_client, iTermState
-from iterm2_api_wrapper._logging import PrettyLog
-from mcp.types import CallToolResult, TextContent
+from fastmcp.tools import ToolResult
 
+# from iterm2.lifecycle import EachSessionOnceMonitor
+from iterm2_api_wrapper import CommandExecutionStatus, get_shared_client, iTermState
+
+# from mcp.types import TextContent, Tool
+# from mcp_types import ...
+from pyterm_mcp.logger import get_logger
 from pyterm_mcp.types import (
     CommandOperation,
     CommandResult,
@@ -21,16 +29,47 @@ from pyterm_mcp.types import (
 )
 
 
+mcp_settings = fastmcp.Settings(
+    client_log_level="debug",
+    transport="stdio",
+    enable_rich_logging=True,
+    enable_rich_tracebacks=True,
+    check_for_updates="stable",
+    log_enabled=True,
+    log_level="DEBUG",
+    port=8081,
+    debug=True,
+)
+
+for name, value in mcp_settings.model_dump(exclude_unset=True).items():
+    fastmcp.settings.set_setting(name, value)
+
 mcp = FastMCP(
     name="PyTerm-MCP",
     instructions="A tool to interact with the user's terminal. Use this tool to run commands in the user's environment and get the output.",
+    client_log_level="debug",
 )
+logger = get_logger()
+
 _RUNNING_COMMANDS: dict[str, CommandSession] = {}
 _COMPLETED_COMMANDS: dict[str, CommandSession] = {}
+_ENV = os.environ
 
 
 async def _get_state_for_session(session_id: str) -> iTermState:
-    client = await get_shared_client(service_name="pyterm-mcp", extra_id=session_id)
+    profile_name: str | None = _ENV.get("IT2_DEFAULT_PROFILE", None)
+    debug: bool = _ENV.get("IT2_DEBUG", "0").lower() in {"1", "true", "yes"}
+
+    logger.debug({
+        "context": "Obtaining shared client for session ID",
+        "profile": profile_name,
+        "debug": debug,
+        "session_id": session_id,
+    })
+
+    client = await get_shared_client(
+        service_name="pyterm-mcp", extra_id=session_id, dedicated_profile_name=profile_name, debug=debug
+    )
     state = await client.get_state_async()
     return state
 
@@ -56,11 +95,15 @@ def _store_operation(store: dict[str, CommandSession], op: CommandOperation) -> 
 def _get_operation(store: dict[str, CommandSession], command_id: str) -> CommandOperation | None:
     session_id = _parse_session_id(command_id)
     if session_id is None:
+        logger.warning("Failed to parse session ID from command ID: {}", command_id)
         return None
 
     session = store.get(session_id)
     if session is None:
+        logger.warning("No session found for session ID: {}", session_id)
         return None
+
+    logger.debug("Retrieved operation for command ID: {}", command_id)
     return session.operations.get(command_id)
 
 
@@ -86,12 +129,15 @@ def _iter_command_ids(store: dict[str, CommandSession]) -> list[str]:
 def _archive_completed_operation(command_id: str) -> CommandOperation | None:
     op = _get_operation(_RUNNING_COMMANDS, command_id)
     if op is None or not op.task.done():
+        logger.debug("Operation for command ID: {} is not completed yet", command_id)
         return None
 
     op = _pop_operation(_RUNNING_COMMANDS, command_id)
     if op is None:
+        logger.debug("Failed to pop operation for command ID: {}", command_id)
         return None
 
+    logger.debug("Archiving completed operation for command ID: {}", command_id)
     _store_operation(_COMPLETED_COMMANDS, op)
     return op
 
@@ -99,7 +145,7 @@ def _archive_completed_operation(command_id: str) -> CommandOperation | None:
 def _configure_status(status: CommandExecutionStatus | None) -> CommandStatus:
     if status is None:
         return "not_found"
-    if status.timed_out is True:
+    if status.timed_out:
         return "timeout"
     if status.was_signaled and status.code in {130, 137, 143}:
         return "cancelled"
@@ -107,13 +153,20 @@ def _configure_status(status: CommandExecutionStatus | None) -> CommandStatus:
     return "success" if status.succeeded is True else "failed"
 
 
-def _default_tool_result(command_id: str) -> CallToolResult:
-    state = _operation_state(command_id)
-    return CallToolResult(
-        content=[TextContent(type="text", text=state.output)],
-        structuredContent=state.model_dump(),
-        isError=state.is_error,
+def _command_tool_result(state: CommandState) -> ToolResult:
+    """Convert a command state into the explicit FastMCP tool response."""
+    return ToolResult(
+        content=state.output,
+        structured_content=state.model_dump(mode="json"),
+        is_error=state.is_error,
     )
+
+
+def _default_tool_result(command_id: str) -> ToolResult:
+    """Return the current state for an operation as a FastMCP tool result."""
+    state = _operation_state(command_id)
+    result = _command_tool_result(state)
+    return result
 
 
 @overload
@@ -135,12 +188,11 @@ async def _interrupt_terminal(
         state = await _get_state_for_session(resolved_session_id)
         await state.send_escape_sequence("CNTRL_C", "CNTRL_C", broadcast=broadcast)
     except Exception as e:
-        if isinstance(e, RPCException):
+        if isinstance(e, iterm2.RPCException):
             # TODO: Maybe do something here if using `state.session.async_restart()`...?
             # `state.session.async_restart()` throws `RPCException` if something goes wrong.
             pass
         # Cancellation should not fail just because interrupt delivery failed.
-        pass
 
 
 def _operation_state(command_id: str) -> CommandState:
@@ -267,6 +319,37 @@ def _start_command_operation(
     return _operation_state(command_id)
 
 
+async def _run_command_operation_and_wait(
+    command: str,
+    *,
+    path: str | None,
+    broadcast: bool,
+    timeout: float,
+    ctx: SupportsSessionId,
+) -> ToolResult:
+    """Start a tracked command operation and wait for its terminal state.
+
+    The command itself runs in a tracked asyncio task, allowing the MCP server
+    to continue processing other requests. This specific caller waits until
+    that task reaches a terminal state before returning its ToolResult.
+    """
+    started_state = _start_command_operation(
+        command,
+        path=path,
+        broadcast=broadcast,
+        timeout=timeout,
+        ctx=ctx,
+    )
+    op = _get_operation(_RUNNING_COMMANDS, started_state.command_id)
+    if op is None:
+        return _default_tool_result(started_state.command_id)
+
+    await op.task
+
+    final_state = _operation_state_and_archive_if_done(started_state.command_id)
+    return _command_tool_result(final_state)
+
+
 async def _send_command(command, *, path=None, broadcast=False, timeout=10.0, ctx: SupportsSessionId) -> CommandResult:
     state = await _get_state_for_session(ctx.session_id)
 
@@ -291,16 +374,41 @@ async def _send_command(command, *, path=None, broadcast=False, timeout=10.0, ct
         )
 
 
-@mcp.tool(title="Send Command", description="Send a command to the user's terminal.")
+# TODO
+#   Handle edge cases where the session (referenced by session_id) is referencing
+#   the wrong tab/session (where there is no/the wrong selection)
+@mcp.tool(title="Get Terminal Selection")
+async def get_selection(ctx: Context) -> str:
+    state = await _get_state_for_session(ctx.session_id)
+    selection = await state.get_selection()
+
+    logger.debug({
+        "context": "get_selection tool",
+        "session_id": ctx.session_id,
+        "client_id": ctx.client_id,
+        "iterm_session_id": state.session.session_id,
+        "selection": selection,
+    })
+
+    return selection
+
+
+@mcp.tool(
+    title="Send Command",
+    description="Send a command to the user's terminal.",
+    output_schema=CommandState.model_json_schema(),
+)
 async def send_command(
-    ctx: Context, command: str, path: str | None = None, broadcast: bool = False, timeout: float = 5.0
-) -> CallToolResult:
+    ctx: Context,
+    command: str,
+    path: str | None = None,
+    broadcast: bool = False,
+    timeout: float = 5.0,
+) -> ToolResult:
     """Send a command to the user's terminal and return the output.
 
     For commands that may hang or need lifecycle control, prefer:
     start_command -> get_command_status -> cancel_command/resend_command.
-
-    ---
 
     :param command: The command to run in the user's terminal.
     :type command: `str`
@@ -311,164 +419,81 @@ async def send_command(
     :param timeout: The maximum amount of time to wait between terminal content updates.
         If the timeout is reached and the terminal contents HAVE NOT updated, it is timed out.
         If the timeout is reached and the terminal contents HAVE updated, the timeout is reset
-        and the process continues to loop waiting to:
-
-        - Check the diff after each timeout
-        - Extract the output of the ompleted command.
-
+        and the process continues to monitor for command completion.
     :type timeout: `float`, default=5.0
-    :return: The result of the command execution.
-    :rtype: :class:`CallToolResult`
+
+    :return: The completed command result.
+    :rtype: :class:`ToolResult`
     """
-    state = _start_command_operation(command, path=path, broadcast=broadcast, timeout=timeout, ctx=ctx)
-    op = _get_operation(_RUNNING_COMMANDS, state.command_id)
-    if op is None:
-        return _default_tool_result(state.command_id)
 
-    await op.task
-
-    state = _operation_state_and_archive_if_done(state.command_id)
-    return CallToolResult(
-        content=[
-            TextContent(
-                type="text",
-                text=state.output,
-            )
-        ],
-        structuredContent=state.model_dump(),
-        isError=state.is_error,
+    return await _run_command_operation_and_wait(
+        command,
+        path=path,
+        broadcast=broadcast,
+        timeout=timeout,
+        ctx=ctx,
     )
 
 
-@mcp.tool(title="Start Command", description="Start a terminal command and return a command ID.")
-async def start_command(
-    ctx: Context,
-    command: str,
-    path: str | None = None,
-    broadcast: bool = False,
-    timeout: float = 5.0,
-) -> CommandState:
-    """Start a command without waiting for completion.
+# @mcp.tool(title="Cancel Command", description="Cancel a running terminal command.")
+# async def cancel_command(ctx: Context, command_id: str | None = None) -> CommandState:
+#     """Cancel either one or all running commands.
 
-    Use this when a command may hang, produce delayed output, or need user-controlled
-    cancellation/resend behavior.
+#     ---
 
-    ---
+#     :param command_id: The ID of the running command. If `None`, cancels all running commands
+#     :type command_id: `str | None`, default=None
+#     :return: State returned by command lifecycle/control tools.
+#     :rtype: :class:`CommandState`
+#     """
 
-    :param command: The command to run in the user's terminal.
-    :type command: `str`
-    :param path: The working directory in which to run the command.
-    :type path: `str | None`, default=None
-    :param broadcast: Whether to broadcast the command output to all connected clients.
-    :type broadcast: `bool`, default=False
-    :param timeout: The maximum amount of time to wait between terminal content updates.
-        If the timeout is reached and the terminal contents HAVE NOT updated, it is timed out.
-        If the timeout is reached and the terminal contents HAVE updated, the timeout is reset
-        and the process continues to loop waiting to:
+#     command_id_is_nullish = command_id is not None and (
+#         bool(command_id.strip()) is False or command_id.strip().lower() in {"none", "null", "0"}
+#     )
+#     if command_id is None or command_id_is_nullish:
+#         cmd_ids = _iter_command_ids(_RUNNING_COMMANDS)
 
-        - Check the diff after each timeout
-        - Extract the output of the ompleted command.
+#         for cmd_id in cmd_ids:
+#             await cancel_command(ctx, cmd_id)
 
-    :type timeout: `float`, default=5.0
-    :return: The state of the started command.
-    :rtype: :class:`CommandState`
-    """
-    return _start_command_operation(command, path=path, broadcast=broadcast, timeout=timeout, ctx=ctx)
+#         return CommandState(
+#             command=None,
+#             session_id=ctx.session_id,
+#             broadcast=False,
+#             path=None,
+#             timeout=None,
+#             command_id=", ".join(cmd_ids),
+#             status="cancelled",
+#             output=f"{len(cmd_ids)} running commands have been cancelled.",
+#             is_done=True,
+#         )
 
+#     op = _get_operation(_RUNNING_COMMANDS, command_id)
 
-@mcp.tool(title="Get Command Status", description="Get the status/output for a started command.")
-async def get_command_status(command_id: str) -> CommandState:
-    """Return the current state of a previously started command.
+#     if op is None:
+#         return _operation_state(command_id)
 
-    ---
+#     if not op.task.done():
+#         await _interrupt_terminal(broadcast=op.broadcast, session_id=op.session_id)
+#         op.task.cancel()
 
-    :param command_id: The ID of the previously started command.
-    :type command_id: `str`
-    :return: The current state of the command.
-    :rtype: :class:`CommandState`
-    """
-    return _operation_state_and_archive_if_done(command_id)
+#         with suppress(asyncio.CancelledError):
+#             await op.task
+
+#     return _operation_state_and_archive_if_done(command_id)
 
 
-@mcp.tool(title="Cancel Command", description="Cancel a running terminal command.")
-async def cancel_command(ctx: Context, command_id: str | None = None) -> CommandState:
-    """Cancel either one or all running commands.
-
-    ---
-
-    :param command_id: The ID of the running command. If `None`, cancels all running commands
-    :type command_id: `str | None`, default=None
-    :return: State returned by command lifecycle/control tools.
-    :rtype: :class:`CommandState`
-    """
-    command_id_is_nullish = command_id is not None and (
-        bool(command_id.strip()) is False or command_id.strip().lower() in {"none", "null", "0"}
-    )
-    if command_id is None or command_id_is_nullish:
-        cmd_ids = _iter_command_ids(_RUNNING_COMMANDS)
-
-        for cmd_id in cmd_ids:
-            await cancel_command(ctx, cmd_id)
-
-        return CommandState(
-            command=None,
-            session_id=ctx.session_id,
-            broadcast=False,
-            path=None,
-            timeout=None,
-            command_id=", ".join(cmd_ids),
-            status="cancelled",
-            output=f"{len(cmd_ids)} running commands have been cancelled.",
-            is_done=True,
-        )
-
-    op = _get_operation(_RUNNING_COMMANDS, command_id)
-
-    if op is None:
-        return _operation_state(command_id)
-
-    if not op.task.done():
-        await _interrupt_terminal(broadcast=op.broadcast, session_id=op.session_id)
-        op.task.cancel()
-
-        with suppress(asyncio.CancelledError):
-            await op.task
-
-    return _operation_state_and_archive_if_done(command_id)
-
-
-@mcp.tool(title="Resend Command", description="Cancel and resend a previous command.")
-async def resend_command(ctx: Context, command_id: str, cancel_existing: bool = True) -> CommandState:
-    """Resend a command using the original command/path/broadcast/timeout settings.
-
-    By default this cancels the existing operation first.
-
-    ---
-
-    :param command_id: The ID of the command to resend.
-    :type command_id: `str`
-    :param cancel_existing: Whether to cancel the existing running command before resending.
-    :type cancel_existing: `bool`, default=True
-    :return: The state of the resent command.
-    :rtype: `CommandState`
-    """
-    running_op = _get_operation(_RUNNING_COMMANDS, command_id)
-    op = running_op or _get_operation(_COMPLETED_COMMANDS, command_id)
-    if op is None:
-        return _operation_state(command_id)
-
-    if running_op is not None and running_op.task.done():
-        _archive_completed_operation(command_id)
-    elif cancel_existing and running_op is not None:
-        await cancel_command(ctx, command_id)
-
-    return _start_command_operation(op.command, path=op.path, broadcast=op.broadcast, timeout=op.timeout, ctx=ctx)
-
-
+@logger.catch
 def main() -> None:
-    asyncio.run(mcp.run_stdio_async())
+    try:
+        asyncio.run(mcp.run_stdio_async(log_level="DEBUG"))
+    except KeyboardInterrupt:
+        logger.debug("Keyboard interrupt received, exiting.")
+        sys.exit(0)
+    except Exception as e:
+        logger.exception("An unexpected error occurred", exc_info=e)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
-    PrettyLog.get_logger("iterm2_api_wrapper").disable()
     main()

@@ -3,6 +3,8 @@ name = "pyterm-mcp"
 version = "0.1.0"
 description = "A reliable iTerm MCP server that leverages the iTerm2 Python API."
 readme = "README.md"
+requires-python = ">= 3.10"
+license = "MIT"
 authors = [{ name = "Nicholas Corbin", email = "nickcorbin17@yahoo.com" }]
 maintainers = [{ name = "Nicholas Corbin", email = "nickcorbin17@yahoo.com" }]
 classifiers = [
@@ -21,13 +23,14 @@ classifiers = [
   "Topic :: System :: Shells",
   "Topic :: Terminals",
 ]
-license = "MIT"
 dependencies = [
-  "fastmcp>=3.4.2",
+  "fastmcp>=4.0.10",
   "iterm2-api-wrapper",
-  "pydantic==2.13.4",
+  "loguru>=0.7.3",
+  "toml>=0.10.2",
+  "pydantic==2.13.5",
+  "python-dotenv==1.2.4",
 ]
-requires-python = ">= 3.10"
 
 [project.urls]
 bugs = "https://github.com/iLiftALot/pyterm_mcp/issues"
@@ -36,8 +39,8 @@ homepage = "https://github.com/iLiftALot/pyterm_mcp"
 
 [project.scripts]
 pyterm_dev = "pyterm_mcp.cli:app"
-pyterm_mcp = "pyterm_mcp.main:main"
 pyterm_test = "pyterm_mcp.auto_cli:app"
+pyterm_mcp = "pyterm_mcp.main:main"
 
 [project.optional-dependencies]
 custom_packages = []
@@ -45,24 +48,22 @@ custom_packages = []
 [dependency-groups]
 dev = [
   "alabaster==1.0.0",
+  "fastmcp[apps]>=4.0.10",
   "furo==2025.12.19",
   "ipython>=8.39.0",
   "myst-parser==4.0.1",
   "pytest==9.1.1",
   "pytest-cov==7.1.0",
-  "python-dotenv==1.2.2",
   "rich==15.0.0",
-  "rust-just==1.53.0",
+  "rust-just==1.58.0",
   "sphinx==8.1.3",
   "sphinx-autobuild==2024.10.03",
   "watchdog==6.0.0",
 ]
-ci = [
-    "ruff"
-]
+ci = ["pyright", "ruff"]
 
 [build-system]
-requires = ["uv_build >= 0.11.23, <0.12.0"]
+requires = ["uv_build >= 0.12.0, <=0.12.9"]
 build-backend = "uv_build"
 
 [tool.pytest.ini_options]

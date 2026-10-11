@@ -7,87 +7,45 @@ description: "CLI for the pyterm-mcp MCP server. Call tools, list resources, and
 
 ## Tool Commands
 
+### get_selection
+
+```bash
+uv run --with fastmcp python src/pyterm_mcp/auto_cli.py call-tool get_selection
+```
+
 ### send_command
 
 Send a command to the user's terminal.
 
 ```bash
-uv run --with fastmcp python cli.py call-tool send_command --command <value> --path <value> --broadcast --timeout <value> --response-timeout <value>
+uv run --with fastmcp python src/pyterm_mcp/auto_cli.pycall-tool send_command --command <value> --path <value> --broadcast --timeout <value>
 ```
 
 | Flag | Type | Required | Description |
 |------|------|----------|-------------|
-| `--command` | string | yes |  |
-| `--path` | string | no | JSON string |
-| `--broadcast` | boolean | no |  |
-| `--timeout` | number | no |  |
-| `--response-timeout` | string | no | JSON string |
-
-### start_command
-
-Start a terminal command and return a command id.
-
-```bash
-uv run --with fastmcp python cli.py call-tool start_command --command <value> --path <value> --broadcast --timeout <value>
-```
-
-| Flag | Type | Required | Description |
-|------|------|----------|-------------|
-| `--command` | string | yes |  |
-| `--path` | string | no | JSON string |
-| `--broadcast` | boolean | no |  |
-| `--timeout` | number | no |  |
-
-### get_command_status
-
-Get the status/output for a started command.
-
-```bash
-uv run --with fastmcp python cli.py call-tool get_command_status --command-id <value>
-```
-
-| Flag | Type | Required | Description |
-|------|------|----------|-------------|
-| `--command-id` | string | yes |  |
+| `--command` | string | yes | The command to run in the user's terminal. |
+| `--path` | string | no | The working directory in which to run the command. (JSON string) |
+| `--broadcast` | boolean | no | Whether to broadcast the command to all users. |
+| `--timeout` | number | no | The maximum amount of time to wait between terminal content updates. If the timeout is reached and the terminal contents HAVE NOT updated, it is timed out. If the timeout is reached and the terminal contents HAVE updated, the timeout is reset and the process continues waiting for command completion. |
 
 ### cancel_command
 
 Cancel a running terminal command.
 
 ```bash
-uv run --with fastmcp python cli.py call-tool cancel_command --command-id <value> --interrupt-terminal
+uv run --with fastmcp python src/pyterm_mcp/auto_cli.pycall-tool cancel_command --command-id <value>
 ```
 
 | Flag | Type | Required | Description |
 |------|------|----------|-------------|
-| `--command-id` | string | yes | JSON string |
-| `--interrupt-terminal` | boolean | no |  |
-
-### resend_command
-
-Cancel and resend a previous command.
-
-```bash
-uv run --with fastmcp python cli.py call-tool resend_command --command-id <value> --cancel-existing
-```
-
-| Flag | Type | Required | Description |
-|------|------|----------|-------------|
-| `--command-id` | string | yes |  |
-| `--cancel-existing` | boolean | no |  |
-
-### test_elicitation
-
-```bash
-uv run --with fastmcp python cli.py call-tool test_elicitation
-```
+| `--command-id` | string | no | The ID of the running command. If `None`, cancels all running commands (JSON string) |
 
 ## Utility Commands
 
 ```bash
-uv run --with fastmcp python cli.py list-tools
-uv run --with fastmcp python cli.py list-resources
-uv run --with fastmcp python cli.py read-resource <uri>
-uv run --with fastmcp python cli.py list-prompts
-uv run --with fastmcp python cli.py get-prompt <name> [key=value ...]
+uv run --with fastmcp python src/pyterm_mcp/auto_cli.pylist-tools
+uv run --with fastmcp python src/pyterm_mcp/auto_cli.pylist-resources
+uv run --with fastmcp python src/pyterm_mcp/auto_cli.pyread-resource <uri>
+uv run --with fastmcp python src/pyterm_mcp/auto_cli.pylist-prompts
+uv run --with fastmcp python src/pyterm_mcp/auto_cli.pyget-prompt <name> [key=value ...]
 ```

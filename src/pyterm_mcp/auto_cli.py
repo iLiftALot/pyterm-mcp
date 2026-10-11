@@ -9,20 +9,17 @@ import sys
 from typing import Annotated
 
 import cyclopts
-import mcp.types
+import mcp_types
+from fastmcp import Client
+from fastmcp.client.client import CallToolResult
+from fastmcp.client.transports import StdioTransport
 from rich.console import Console
 
-from fastmcp import Client
-from fastmcp.client.transports import StdioTransport
 
 # Modify this to change how the CLI connects to the MCP server.
 CLIENT_SPEC = StdioTransport(
     command="fastmcp",
-    args=[
-        "run",
-        "/Users/nicholascorbin/CodeProjects/pyterm-mcp/src/pyterm_mcp/main.py",
-        "--no-banner",
-    ],
+    args=["run", "/Users/nicholascorbin/CodeProjects/pyterm-mcp/src/pyterm_mcp/main.py", "--no-banner"],
 )
 
 app = cyclopts.App(name="pyterm_test", help="CLI for main MCP server")
@@ -38,10 +35,10 @@ console = Console()
 # ---------------------------------------------------------------------------
 
 
-def _print_tool_result(result):
+def _print_tool_result(result: CallToolResult):
     if result.is_error:
         for block in result.content:
-            if isinstance(block, mcp.types.TextContent):
+            if isinstance(block, mcp_types.TextContent):
                 console.print(f"[bold red]Error:[/bold red] {block.text}")
             else:
                 console.print(f"[bold red]Error:[/bold red] {block}")
@@ -52,14 +49,14 @@ def _print_tool_result(result):
         return
 
     for block in result.content:
-        if isinstance(block, mcp.types.TextContent):
+        if isinstance(block, mcp_types.TextContent):
             console.print(block.text)
-        elif isinstance(block, mcp.types.ImageContent):
+        elif isinstance(block, mcp_types.ImageContent):
             size = len(block.data) * 3 // 4
-            console.print(f"[dim][Image: {block.mimeType}, ~{size} bytes][/dim]")
-        elif isinstance(block, mcp.types.AudioContent):
+            console.print(f"[dim][Image: {block.mime_type}, ~{size} bytes][/dim]")
+        elif isinstance(block, mcp_types.AudioContent):
             size = len(block.data) * 3 // 4
-            console.print(f"[dim][Audio: {block.mimeType}, ~{size} bytes][/dim]")
+            console.print(f"[dim][Audio: {block.mime_type}, ~{size} bytes][/dim]")
 
 
 async def _call_tool(tool_name: str, arguments: dict) -> None:
@@ -87,8 +84,8 @@ async def list_tools() -> None:
             return
         for tool in tools:
             sig_parts = []
-            props = tool.inputSchema.get("properties", {})
-            required = set(tool.inputSchema.get("required", []))
+            props = tool.input_schema.get("properties", {})
+            required = set(tool.input_schema.get("required", []))
             for pname, pschema in props.items():
                 ptype = pschema.get("type", "string")
                 if pname in required:
@@ -120,18 +117,16 @@ async def list_resources() -> None:
 
 
 @app.command
-async def read_resource(
-    uri: Annotated[str, cyclopts.Parameter(help="Resource URI")],
-) -> None:
+async def read_resource(uri: Annotated[str, cyclopts.Parameter(help="Resource URI")]) -> None:
     """Read a resource by URI."""
     async with Client(CLIENT_SPEC) as client:
         contents = await client.read_resource(uri)
         for block in contents:
-            if isinstance(block, mcp.types.TextResourceContents):
+            if isinstance(block, mcp_types.TextResourceContents):
                 console.print(block.text)
-            elif isinstance(block, mcp.types.BlobResourceContents):
+            elif isinstance(block, mcp_types.BlobResourceContents):
                 size = len(block.blob) * 3 // 4
-                console.print(f"[dim][Blob: {block.mimeType}, ~{size} bytes][/dim]")
+                console.print(f"[dim][Blob: {block.mime_type}, ~{size} bytes][/dim]")
 
 
 @app.command
@@ -154,7 +149,10 @@ async def list_prompts() -> None:
 
 
 @app.command
-async def get_prompt(name: Annotated[str, cyclopts.Parameter(help="Prompt name")], *arguments: str) -> None:
+async def get_prompt(
+    name: Annotated[str, cyclopts.Parameter(help="Prompt name")],
+    *arguments: str,
+) -> None:
     """Get a prompt by name. Pass arguments as key=value pairs."""
     parsed: dict[str, str] = {}
     for arg in arguments:
@@ -168,11 +166,11 @@ async def get_prompt(name: Annotated[str, cyclopts.Parameter(help="Prompt name")
         result = await client.get_prompt(name, parsed or None)
         for msg in result.messages:
             console.print(f"[bold]{msg.role}:[/bold]")
-            if isinstance(msg.content, mcp.types.TextContent):
+            if isinstance(msg.content, mcp_types.TextContent):
                 console.print(f"  {msg.content.text}")
-            elif isinstance(msg.content, mcp.types.ImageContent):
+            elif isinstance(msg.content, mcp_types.ImageContent):
                 size = len(msg.content.data) * 3 // 4
-                console.print(f"  [dim][Image: {msg.content.mimeType}, ~{size} bytes][/dim]")
+                console.print(f"  [dim][Image: {msg.content.mime_type}, ~{size} bytes][/dim]")
             else:
                 console.print(f"  {msg.content}")
             console.print()
@@ -183,74 +181,37 @@ async def get_prompt(name: Annotated[str, cyclopts.Parameter(help="Prompt name")
 # ---------------------------------------------------------------------------
 
 
+@call_tool_app.command(name="get_selection")
+async def get_selection() -> None:
+    """"""
+    await _call_tool("get_selection", {})
+
+
 @call_tool_app.command(name="send_command")
 async def send_command(
     *,
-    command: Annotated[str, cyclopts.Parameter(help="")],
+    command: Annotated[str, cyclopts.Parameter(help="The command to run in the user's terminal.")],
     path: Annotated[
         str | None,
         cyclopts.Parameter(
-            help='JSON Schema: {\n                            "anyOf": [\n                              {\n                                "type": "string"\n                              },\n                              {\n                                "type": "null"\n                              }\n                            ],\n                            "default": null\n                          }'
+            help='The working directory in which to run the command.\\nJSON Schema: {\n                            "anyOf": [\n                              {\n                                "type": "string"\n                              },\n                              {\n                                "type": "null"\n                              }\n                            ],\n                            "default": null,\n                            "description": "The working directory in which to run the command."\n                          }'
         ),
     ] = None,
-    broadcast: Annotated[bool, cyclopts.Parameter(help="")] = False,
-    timeout: Annotated[float, cyclopts.Parameter(help="")] = 10.0,
-    response_timeout: Annotated[
-        str | None,
+    broadcast: Annotated[bool, cyclopts.Parameter(help="Whether to broadcast the command to all users.")] = False,
+    timeout: Annotated[
+        float,
         cyclopts.Parameter(
-            help='JSON Schema: {\n                            "anyOf": [\n                              {\n                                "type": "number"\n                              },\n                              {\n                                "type": "null"\n                              }\n                            ],\n                            "default": null\n                          }'
+            help="The maximum amount of time to wait between terminal content updates.\nIf the timeout is reached and the terminal contents HAVE NOT updated, it is timed out.\nIf the timeout is reached and the terminal contents HAVE updated, the timeout is reset\nand the process continues waiting for command completion."
         ),
-    ] = None,
+    ] = 5.0,
 ) -> None:
     """Send a command to the user\'s terminal."""
     # Parse JSON parameters
     path_parsed = json.loads(path) if isinstance(path, str) else path
-    response_timeout_parsed = json.loads(response_timeout) if isinstance(response_timeout, str) else response_timeout
 
     await _call_tool(
-        "send_command",
-        {
-            "command": command,
-            "path": path_parsed,
-            "broadcast": broadcast,
-            "timeout": timeout,
-            "response_timeout": response_timeout_parsed,
-        },
+        "send_command", {"command": command, "path": path_parsed, "broadcast": broadcast, "timeout": timeout}
     )
-
-
-@call_tool_app.command(name="start_command")
-async def start_command(
-    *,
-    command: Annotated[str, cyclopts.Parameter(help="")],
-    path: Annotated[
-        str | None,
-        cyclopts.Parameter(
-            help='JSON Schema: {\n                            "anyOf": [\n                              {\n                                "type": "string"\n                              },\n                              {\n                                "type": "null"\n                              }\n                            ],\n                            "default": null\n                          }'
-        ),
-    ] = None,
-    broadcast: Annotated[bool, cyclopts.Parameter(help="")] = False,
-    timeout: Annotated[float, cyclopts.Parameter(help="")] = 10.0,
-) -> None:
-    """Start a terminal command and return a command id."""
-    # Parse JSON parameters
-    path_parsed = json.loads(path) if isinstance(path, str) else path
-
-    await _call_tool(
-        "start_command",
-        {
-            "command": command,
-            "path": path_parsed,
-            "broadcast": broadcast,
-            "timeout": timeout,
-        },
-    )
-
-
-@call_tool_app.command(name="get_command_status")
-async def get_command_status(*, command_id: Annotated[str, cyclopts.Parameter(help="")]) -> None:
-    """Get the status/output for a started command."""
-    await _call_tool("get_command_status", {"command_id": command_id})
 
 
 @call_tool_app.command(name="cancel_command")
@@ -259,7 +220,7 @@ async def cancel_command(
     command_id: Annotated[
         str | None,
         cyclopts.Parameter(
-            help='The ID of the running command. If ``None``, cancels all running commands, defaults to None\\nJSON Schema: {\n                            "anyOf": [\n                              {\n                                "type": "string"\n                              },\n                              {\n                                "type": "null"\n                              }\n                            ],\n                            "default": null,\n                            "description": "The ID of the running command. If ``None``, cancels all running commands, defaults to None"\n                          }'
+            help='The ID of the running command. If `None`, cancels all running commands\\nJSON Schema: {\n                            "anyOf": [\n                              {\n                                "type": "string"\n                              },\n                              {\n                                "type": "null"\n                              }\n                            ],\n                            "default": null,\n                            "description": "The ID of the running command. If `None`, cancels all running commands"\n                          }'
         ),
     ] = None,
 ) -> None:
@@ -268,16 +229,6 @@ async def cancel_command(
     command_id_parsed = json.loads(command_id) if isinstance(command_id, str) else command_id
 
     await _call_tool("cancel_command", {"command_id": command_id_parsed})
-
-
-@call_tool_app.command(name="resend_command")
-async def resend_command(
-    *,
-    command_id: Annotated[str, cyclopts.Parameter(help="")],
-    cancel_existing: Annotated[bool, cyclopts.Parameter(help="")] = True,
-) -> None:
-    """Cancel and resend a previous command."""
-    await _call_tool("resend_command", {"command_id": command_id, "cancel_existing": cancel_existing})
 
 
 if __name__ == "__main__":

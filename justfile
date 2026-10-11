@@ -12,8 +12,14 @@ PYTHONTRACEMALLOC := "1"
 list:
     @just --list
 
-format:
-    uv run --active --python=3.10 --group dev ruff format --verbose . 2&>/dev/null | rg --pcre2 '(?!^\[\d{4})(.*)' --only-matching --colors=match:none --colors=path:fg:green --colors=highlight:none
+fmt *ARGS:
+    zsh scripts/fmt.sh {{ARGS}}
+
+fmt-check:
+    zsh scripts/fmt.sh check
+
+fmt-output:
+    zsh scripts/fmt.sh output
 
 lint:
     uv run --active --python=3.10 --group dev ruff check --fix --show-fixes --no-force-exclude --verbose . 2&>/dev/null | rg --pcre2 '(?!^\[\d{4})(.*)' --only-matching --colors=match:none --colors=path:fg:green --colors=highlight:none
@@ -144,3 +150,11 @@ docs-open:
 # Watch for changes and auto-rebuild (requires sphinx-autobuild)
 docs-watch:
     uv run sphinx-autobuild docs docs/_build --open-browser
+
+ipython *ARGS:
+    #!/usr/bin/env zsh
+    if [[ -n "{{ARGS}}" ]]; then
+        echo "Received additional arguments: {{ARGS}}"
+    fi
+    echo "IPROFILE={{env("IPYTHON_PROFILE", "default")}}"
+    uv run --active --dev ipython3 --profile {{env("IPYTHON_PROFILE", "default")}} {{ARGS}}

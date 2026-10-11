@@ -9,7 +9,7 @@ import typer
 from rich.console import Console
 
 
-app = typer.Typer()
+app = typer.Typer(name="pyterm_dev")
 console = Console()
 main_file = Path(__file__).parent / "main.py"
 
@@ -55,9 +55,13 @@ def inspect():
 
 @app.command()
 def generate_cli(
-    spec: Annotated[str, typer.Argument()] = "src/pyterm_mcp/main.py",
-    output: Annotated[str, typer.Argument()] = "src/pyterm_mcp/auto_cli.py",
-    force: Annotated[bool, typer.Option("--force")] = False,
+    spec: Annotated[
+        str, typer.Argument(file_okay=True, help="Path to the server specification file.")
+    ],  # = "src/pyterm_mcp/main.py",
+    output: Annotated[
+        str, typer.Argument(file_okay=True, help="Path to the output CLI file.")
+    ],  # = "src/pyterm_mcp/auto_cli.py",
+    force: Annotated[bool, typer.Option("--force", help="Force overwrite of the output CLI file.")] = False,
 ):
     base_arguments = "fastmcp generate-cli"
     arg_string = f"{base_arguments}{' -f ' if force is True else ' '}--server-spec {spec} --output {output}"
