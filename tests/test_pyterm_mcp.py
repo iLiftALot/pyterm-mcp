@@ -160,11 +160,14 @@ def clear_running_commands() -> Iterator[None]:
 def test_command_result_accepts_current_status_values(
     status: pyterm_main.CommandStatus,
 ) -> None:
-    result = CommandResult(status=status, command="pwd", broadcast=False, path=None, timeout=1.0, output="ok")
+    result = CommandResult(
+        status=status, command="pwd", exit_code=0, broadcast=False, path=None, timeout=1.0, output="ok"
+    )
 
     assert result.model_dump() == {
         "status": status,
         "command": "pwd",
+        "exit_code": 0,
         "broadcast": False,
         "path": None,
         "timeout": 1.0,
@@ -177,6 +180,7 @@ def test_command_result_rejects_unknown_status() -> None:
         CommandResult(
             status="pending",  # type: ignore[arg-type]
             command="pwd",
+            exit_code=1,
             broadcast=False,
             path=None,
             timeout=1.0,
@@ -266,6 +270,7 @@ def test_send_command_helper_uses_wrapper_output_and_reported_command(
     assert result == CommandResult(
         status="success",
         command="echo actual",
+        exit_code=0,
         broadcast=True,
         path="/tmp",
         timeout=2.5,
@@ -321,6 +326,7 @@ def test_send_command_helper_returns_error_result(
     assert result == CommandResult(
         status="unknown_error",
         command="pwd",
+        exit_code=1,
         broadcast=False,
         path=None,
         timeout=0.5,
@@ -359,6 +365,7 @@ def test_send_command_tool_returns_text_content_on_success(
         return CommandResult(
             status="success",
             command=command,
+            exit_code=0,
             broadcast=broadcast,
             path=path,
             timeout=timeout,
@@ -396,6 +403,7 @@ def test_send_command_tool_returns_structured_error(
         return CommandResult(
             status="unknown_error",
             command=command,
+            exit_code=1,
             broadcast=broadcast,
             path=path,
             timeout=timeout,

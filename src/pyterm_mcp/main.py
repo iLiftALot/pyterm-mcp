@@ -14,7 +14,7 @@ from fastmcp import Context, FastMCP
 from fastmcp.tools import ToolResult
 
 # from iterm2.lifecycle import EachSessionOnceMonitor
-from iterm2_api_wrapper import CommandExecutionStatus, get_shared_client, iTermState
+from iterm2_api_wrapper import CommandExecutionResult, CommandExecutionStatus, get_shared_client, iTermState
 
 # from mcp.types import TextContent, Tool
 # from mcp_types import ...
@@ -45,7 +45,7 @@ for name, value in mcp_settings.model_dump(exclude_unset=True).items():
     fastmcp.settings.set_setting(name, value)
 
 mcp = FastMCP(
-    name="PyTerm-MCP",
+    name="pyterm-mcp",
     instructions="A tool to interact with the user's terminal. Use this tool to run commands in the user's environment and get the output.",
     client_log_level="debug",
 )
@@ -56,12 +56,12 @@ _COMPLETED_COMMANDS: dict[str, CommandSession] = {}
 _ENV = os.environ
 
 
+@logger.contextualize(context="Obtaining shared client for session ID")
 async def _get_state_for_session(session_id: str) -> iTermState:
     profile_name: str | None = _ENV.get("IT2_DEFAULT_PROFILE", None)
     debug: bool = _ENV.get("IT2_DEBUG", "0").lower() in {"1", "true", "yes"}
 
     logger.debug({
-        "context": "Obtaining shared client for session ID",
         "profile": profile_name,
         "debug": debug,
         "session_id": session_id,
@@ -155,11 +155,7 @@ def _configure_status(status: CommandExecutionStatus | None) -> CommandStatus:
 
 def _command_tool_result(state: CommandState) -> ToolResult:
     """Convert a command state into the explicit FastMCP tool response."""
-    return ToolResult(
-        content=state.output,
-        structured_content=state.model_dump(mode="json"),
-        is_error=state.is_error,
-    )
+    return ToolResult(content=state.output, meta=state.model_dump(mode="json"))
 
 
 def _default_tool_result(command_id: str) -> ToolResult:
@@ -203,6 +199,7 @@ def _operation_state(command_id: str) -> CommandState:
             command=None,
             broadcast=False,
             path=None,
+            exit_code=None,
             timeout=None,
             command_id=command_id,
             session_id=_parse_session_id(command_id) or "null",
@@ -217,6 +214,7 @@ def _operation_state(command_id: str) -> CommandState:
             session_id=op.session_id,
             status="running",
             command=op.command,
+            exit_code=None,
             broadcast=op.broadcast,
             path=op.path,
             timeout=op.timeout,
@@ -233,6 +231,7 @@ def _operation_state(command_id: str) -> CommandState:
             session_id=_parse_session_id(command_id) or op.session_id,
             status="running",
             command=op.command,
+            exit_code=None,
             broadcast=op.broadcast,
             path=op.path,
             timeout=op.timeout,
@@ -245,6 +244,7 @@ def _operation_state(command_id: str) -> CommandState:
             session_id=op.session_id,
             status="cancelled",
             command=op.command,
+            exit_code=None,
             broadcast=op.broadcast,
             path=op.path,
             timeout=op.timeout,
@@ -257,6 +257,7 @@ def _operation_state(command_id: str) -> CommandState:
             session_id=op.session_id,
             status="timeout",
             command=op.command,
+            exit_code=None,
             broadcast=op.broadcast,
             path=op.path,
             timeout=op.timeout,
@@ -269,6 +270,7 @@ def _operation_state(command_id: str) -> CommandState:
             session_id=op.session_id,
             status="unknown_error",
             command=op.command,
+            exit_code=None,
             broadcast=op.broadcast,
             path=op.path,
             timeout=op.timeout,
@@ -281,6 +283,7 @@ def _operation_state(command_id: str) -> CommandState:
         session_id=op.session_id,
         status=result.status,
         command=result.command,
+        exit_code=result.exit_code,
         broadcast=result.broadcast,
         path=result.path,
         timeout=result.timeout,
@@ -333,14 +336,14 @@ async def _run_command_operation_and_wait(
     to continue processing other requests. This specific caller waits until
     that task reaches a terminal state before returning its ToolResult.
     """
-    started_state = _start_command_operation(
+    started_state: CommandState = _start_command_operation(
         command,
         path=path,
         broadcast=broadcast,
         timeout=timeout,
         ctx=ctx,
     )
-    op = _get_operation(_RUNNING_COMMANDS, started_state.command_id)
+    op: CommandOperation | None = _get_operation(_RUNNING_COMMANDS, started_state.command_id)
     if op is None:
         return _default_tool_result(started_state.command_id)
 
@@ -354,10 +357,13 @@ async def _send_command(command, *, path=None, broadcast=False, timeout=10.0, ct
     state = await _get_state_for_session(ctx.session_id)
 
     try:
-        output = await state.run_command(command=command, broadcast=broadcast, path=path, timeout=timeout)
+        output: CommandExecutionResult = await state.run_command(
+            command=command, broadcast=broadcast, path=path, timeout=timeout
+        )
         return CommandResult(
             status=_configure_status(output.status),
             command=output.status.command if output.status and output.status.command else command,
+            exit_code=output.status.code if output.status and output.status.code is not None else 0,
             broadcast=broadcast,
             path=path,
             timeout=timeout,
@@ -367,6 +373,7 @@ async def _send_command(command, *, path=None, broadcast=False, timeout=10.0, ct
         return CommandResult(
             status="unknown_error",
             command=command,
+            exit_code=1,
             broadcast=broadcast,
             path=path,
             timeout=timeout,
@@ -393,11 +400,7 @@ async def get_selection(ctx: Context) -> str:
     return selection
 
 
-@mcp.tool(
-    title="Send Command",
-    description="Send a command to the user's terminal.",
-    output_schema=CommandState.model_json_schema(),
-)
+@mcp.tool(title="Send Command", description="Send a command to the user's terminal.")
 async def send_command(
     ctx: Context,
     command: str,

@@ -72,7 +72,7 @@ def _spawn_logger() -> LoguruLogger:
         return f"{time_format} | {level_format} | {location_format} - {message_format}\n{{exception}}"
 
     def ensure_log_path(path: str = "logs/app.log") -> Path:
-        log_path = (Path.cwd() / path).resolve()
+        log_path = (Path(__file__).parents[2] / path).resolve()
         log_path.parent.mkdir(parents=True, exist_ok=True)
         return log_path
 

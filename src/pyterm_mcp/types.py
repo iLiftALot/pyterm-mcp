@@ -19,6 +19,7 @@ class CommandResult(BaseModel):
         description="The status of the command execution, either 'success' or 'error'.",
     )
     command: str = Field(..., description="The command that was executed.")
+    exit_code: int = Field(..., description="The exit code returned by the command execution.")
     broadcast: bool = Field(..., description="Whether the command was broadcast to all sessions.")
     path: str | None = Field(None, description="The working directory in which the command was executed.")
     timeout: float = Field(..., description="The timeout for the command execution.")
@@ -36,6 +37,7 @@ class CommandState(BaseModel):
     session_id: str = Field(..., description="Opaque session operation id.")
     status: CommandStatus = Field(..., description="Current command operation status.")
     command: str | None = Field(None, description="Command associated with this operation.")
+    exit_code: int | None = Field(None, description="The exit code returned by the command execution.")
     broadcast: bool = Field(False, description="Whether the command was broadcast.")
     path: str | None = Field(None, description="Working directory used for the command.")
     timeout: float | None = Field(None, description="Command execution timeout.")
