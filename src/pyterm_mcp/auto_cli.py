@@ -149,10 +149,7 @@ async def list_prompts() -> None:
 
 
 @app.command
-async def get_prompt(
-    name: Annotated[str, cyclopts.Parameter(help="Prompt name")],
-    *arguments: str,
-) -> None:
+async def get_prompt(name: Annotated[str, cyclopts.Parameter(help="Prompt name")], *arguments: str) -> None:
     """Get a prompt by name. Pass arguments as key=value pairs."""
     parsed: dict[str, str] = {}
     for arg in arguments:
