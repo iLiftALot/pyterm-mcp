@@ -4,8 +4,8 @@ import asyncio
 from dataclasses import dataclass
 from typing import Any
 
-from iterm2_api_wrapper.client import iTermClient
-from iterm2_api_wrapper.gateway import ITermGateway
+from iterm2_api_wrapper.core.client import iTermClient
+from iterm2_api_wrapper.core.gateway import ITermGateway
 
 
 @dataclass
@@ -16,6 +16,11 @@ class DummyState:
     refresh_callback: Any = None
     ensure_state_calls: int = 0
     ensure_state_exc: Exception | None = None
+
+    _event_loop: Any = None
+    _refresh_callback: Any = None
+    _ensure_state: Any = None
+    _refresh_from: Any = None
 
     async def ensure_state(self, refresh_callback: Any = None) -> None:
         self.ensure_state_calls += 1
@@ -57,7 +62,9 @@ def stop_client(client: iTermClient[Any]) -> None:
 def test_client_initializes_state_and_thread() -> None:
     gateway = DummyGateway([DummyState(marker="boot")])
     client: iTermClient[DummyState] = iTermClient(
-        gateway=gateway, debug=True, new_tab=False, select_tab=True, order_window_front=False
+        gateway=gateway,
+        debug=True,
+        new_tab=False,  # , select_tab=True, order_window_front=False
     )
     try:
         assert client._thread.is_alive()
