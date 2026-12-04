@@ -43,12 +43,7 @@ def _run_cmd(
 def inspect():
     # Kill any existing MCP inspector processes on both ports
     for port in (6274, 6277):
-        _run_cmd(
-            f"lsof -ti :{port} | xargs kill -9",
-            shell=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        _run_cmd(f"lsof -ti :{port} | xargs kill -9", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     _run_cmd(f"fastmcp dev inspector {main_file.relative_to(Path.cwd())!s}")
 

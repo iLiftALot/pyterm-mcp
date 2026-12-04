@@ -14,12 +14,12 @@ from fastmcp import Client
 from fastmcp.client.client import CallToolResult
 from fastmcp.client.transports import StdioTransport
 from rich.console import Console
-
+from pathlib import Path
 
 # Modify this to change how the CLI connects to the MCP server.
 CLIENT_SPEC = StdioTransport(
-    command="fastmcp",
-    args=["run", "/Users/nicholascorbin/CodeProjects/pyterm-mcp/src/pyterm_mcp/main.py", "--no-banner"],
+    command=str(Path.home() / "CodeProjects/pyterm-mcp/.venv/bin/fastmcp"),
+    args=["run", str(Path.home() / "CodeProjects/pyterm-mcp/src/pyterm_mcp/main.py"), "--no-banner"],
 )
 
 app = cyclopts.App(name="pyterm_test", help="CLI for main MCP server")
@@ -212,23 +212,6 @@ async def send_command(
     await _call_tool(
         "send_command", {"command": command, "path": path_parsed, "broadcast": broadcast, "timeout": timeout}
     )
-
-
-@call_tool_app.command(name="cancel_command")
-async def cancel_command(
-    *,
-    command_id: Annotated[
-        str | None,
-        cyclopts.Parameter(
-            help='The ID of the running command. If `None`, cancels all running commands\\nJSON Schema: {\n                            "anyOf": [\n                              {\n                                "type": "string"\n                              },\n                              {\n                                "type": "null"\n                              }\n                            ],\n                            "default": null,\n                            "description": "The ID of the running command. If `None`, cancels all running commands"\n                          }'
-        ),
-    ] = None,
-) -> None:
-    """Cancel a running terminal command."""
-    # Parse JSON parameters
-    command_id_parsed = json.loads(command_id) if isinstance(command_id, str) else command_id
-
-    await _call_tool("cancel_command", {"command_id": command_id_parsed})
 
 
 if __name__ == "__main__":
