@@ -7,7 +7,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Iterator, cast
+from typing import TYPE_CHECKING, Any, Iterator, cast
 
 import mcp.types
 import pytest
@@ -21,6 +21,9 @@ from typing_extensions import Self
 from pyterm_mcp import auto_cli, cli
 from pyterm_mcp import main as pyterm_main
 from pyterm_mcp.types import CommandOperation, CommandResult
+
+if TYPE_CHECKING:
+    from typing_extensions import Self
 
 
 _UNSET = object()

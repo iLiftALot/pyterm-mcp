@@ -358,7 +358,7 @@ async def _send_command(
             timeout=timeout,
             output=output.output,
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         return CommandResult(
             status="unknown_error",
             command=command,
