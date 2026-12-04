@@ -10,7 +10,7 @@ export UV_CACHE_DIR="/private/tmp/pyterm-mcp-uv-cache"
 export UV_SYSTEM_CERTS="true"
 unset SSL_CERT_FILE
 
-uv sync --dev --python=3.10
+uv sync --dev --python=3.11
 mkdir -p .codex/bin
 
 ln -sf "$(pwd)/.venv/bin/python" .codex/bin/python
@@ -31,7 +31,7 @@ name = "Run Tests"
 icon = "test"
 command = '''
 source .codex/env.sh
-uv run --python=3.10 --group dev pytest
+uv run --python=3.11 --group dev pytest
 '''
 
 [[actions]]
@@ -39,7 +39,7 @@ name = "Lint"
 icon = "tool"
 command = '''
 source .codex/env.sh
-uv run --python=3.10 --group dev --group ci ruff check .
+uv run --python=3.11 --group dev --group ci ruff check .
 '''
 
 [[actions]]
@@ -47,7 +47,7 @@ name = "Format Check"
 icon = "tool"
 command = '''
 source .codex/env.sh
-uv run --python=3.10 --group dev --group ci ruff format --check .
+uv run --python=3.11 --group dev --group ci ruff format --check .
 '''
 
 [[actions]]
@@ -55,7 +55,7 @@ name = "Format"
 icon = "tool"
 command = '''
 source .codex/env.sh
-uv run --python=3.10 --group dev --group ci ruff format .
+uv run --python=3.11 --group dev --group ci ruff format .
 '''
 
 [[actions]]
@@ -63,7 +63,7 @@ name = "Typecheck"
 icon = "tool"
 command = '''
 source .codex/env.sh
-uv run --python=3.10 --group dev --group ci ruff check .
+uv run --python=3.11 --group dev --group ci ruff check .
 '''
 
 [[actions]]

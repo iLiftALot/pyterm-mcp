@@ -14,11 +14,7 @@ import pytest
 from fastmcp import Client, Context
 from fastmcp.client.client import CallToolResult
 from fastmcp.tools import ToolResult
-from iterm2_api_wrapper.core.typings import (
-    CommandExecutionResult,
-    CommandExecutionStatus,
-    CommandExitCode,
-)
+from iterm2_api_wrapper.core.typings import CommandExecutionResult, CommandExecutionStatus, CommandExitCode
 from pydantic import ValidationError
 from typing_extensions import Self
 
@@ -44,8 +40,15 @@ class DummyState:
         self.calls: list[dict[str, Any]] = []
         self.escape_calls: list[tuple[tuple[str, ...], bool]] = []
 
-    async def run_command(self, **kwargs: Any) -> CommandExecutionResult:
-        self.calls.append(kwargs)
+    async def run_command(
+        self, command: str, *, path: str | None, suppress_broadcast: bool, timeout: float
+    ) -> CommandExecutionResult:
+        self.calls.append({
+            "command": command,
+            "path": path,
+            "suppress_broadcast": suppress_broadcast,
+            "timeout": timeout,
+        })
         if self.exc is not None:
             raise self.exc
         return self.result
@@ -105,8 +108,7 @@ def command_status(
 
 
 def execution_result(
-    output: str = "command output",
-    status: CommandExecutionStatus | object | None = _UNSET,
+    output: str = "command output", status: CommandExecutionStatus | object | None = _UNSET
 ) -> CommandExecutionResult:
     resolved_status = command_status() if status is _UNSET else status
     assert resolved_status is None or isinstance(resolved_status, CommandExecutionStatus)
@@ -131,12 +133,12 @@ async def cancel_pending_operations() -> None:
 
 def assert_state(result: ToolResult, is_error: bool = False) -> dict[str, Any]:
     assert result.is_error is is_error
-    assert result.structured_content is not None
-    result_state = result.structured_content
+    assert result.content is not None
+    result_state = cast(dict[str, Any], result.meta)
     return result_state
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture()
 def clear_running_commands() -> Iterator[None]:
     pyterm_main._RUNNING_COMMANDS.clear()
     pyterm_main._COMPLETED_COMMANDS.clear()
@@ -146,29 +148,18 @@ def clear_running_commands() -> Iterator[None]:
 
 
 @pytest.mark.parametrize(
-    "status",
-    [
-        "running",
-        "success",
-        "failed",
-        "unknown_error",
-        "timeout",
-        "cancelled",
-        "not_found",
-    ],
+    "status", ["running", "success", "failed", "unknown_error", "timeout", "cancelled", "not_found"]
 )
-def test_command_result_accepts_current_status_values(
-    status: pyterm_main.CommandStatus,
-) -> None:
+def test_command_result_accepts_current_status_values(status: pyterm_main.CommandStatus) -> None:
     result = CommandResult(
-        status=status, command="pwd", exit_code=0, broadcast=False, path=None, timeout=1.0, output="ok"
+        status=status, command="pwd", exit_code=0, suppress_broadcast=False, path=None, timeout=1.0, output="ok"
     )
 
     assert result.model_dump() == {
         "status": status,
         "command": "pwd",
         "exit_code": 0,
-        "broadcast": False,
+        "suppress_broadcast": False,
         "path": None,
         "timeout": 1.0,
         "output": "ok",
@@ -181,7 +172,7 @@ def test_command_result_rejects_unknown_status() -> None:
             status="pending",  # type: ignore[arg-type]
             command="pwd",
             exit_code=1,
-            broadcast=False,
+            suppress_broadcast=False,
             path=None,
             timeout=1.0,
             output="ok",
@@ -193,18 +184,10 @@ def test_fastmcp_server_exposes_current_source_tool_surface() -> None:
         async with Client(pyterm_main.mcp) as client:
             return {tool.name for tool in await client.list_tools()}
 
-    assert asyncio.run(scenario()) == {
-        "send_command",
-        "start_command",
-        "get_command_status",
-        "cancel_command",
-        "resend_command",
-    }
+    assert asyncio.run(scenario()) == {"get_screenshot", "send_command", "get_selection", "sendEscapeSequence"}
 
 
-def test_get_state_uses_session_scoped_shared_client(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_get_state_uses_session_scoped_shared_client(monkeypatch: pytest.MonkeyPatch) -> None:
     state = DummyState()
     calls: list[dict[str, Any]] = []
 
@@ -213,14 +196,7 @@ def test_get_state_uses_session_scoped_shared_client(
         return DummyClient(state)
 
     monkeypatch.setattr(pyterm_main, "get_shared_client", fake_get_shared_client)
-    monkeypatch.setattr(
-        pyterm_main,
-        "_ENV",
-        {
-            "IT2_DEFAULT_PROFILE": "custom-profile",
-            "IT2_DEBUG": "yes",
-        },
-    )
+    monkeypatch.setattr(pyterm_main, "_ENV", {"IT2_DEFAULT_PROFILE": "custom-profile", "IT2_DEBUG": "yes"})
 
     result = asyncio.run(pyterm_main._get_state_for_session(fake_context().session_id))
 
@@ -241,10 +217,7 @@ def test_get_state_uses_session_scoped_shared_client(
         (None, "not_found"),
         (command_status(exit_code=CommandExitCode.SUCCESS), "success"),
         (command_status(exit_code=CommandExitCode.GENERAL_FAILURE), "failed"),
-        (
-            command_status(exit_code=CommandExitCode.GENERAL_FAILURE, timed_out=True),
-            "timeout",
-        ),
+        (command_status(exit_code=CommandExitCode.GENERAL_FAILURE, timed_out=True), "timeout"),
     ],
 )
 def test_configure_status_maps_wrapper_execution_status(
@@ -253,8 +226,13 @@ def test_configure_status_maps_wrapper_execution_status(
     assert pyterm_main._configure_status(status) == expected
 
 
+@pytest.mark.parametrize(
+    ("broadcast", "expected_suppress_broadcast"),
+    [(True, False), (False, True)],
+    ids=["allow-broadcast", "suppress-broadcast"],
+)
 def test_send_command_helper_uses_wrapper_output_and_reported_command(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, broadcast: bool, expected_suppress_broadcast: bool
 ) -> None:
     state = DummyState(result=execution_result(" hello from terminal \n", command_status(command="echo actual")))
 
@@ -264,19 +242,21 @@ def test_send_command_helper_uses_wrapper_output_and_reported_command(
     monkeypatch.setattr(pyterm_main, "get_shared_client", fake_get_shared_client)
 
     result = asyncio.run(
-        pyterm_main._send_command("echo hi", path="/tmp", broadcast=True, timeout=2.5, ctx=fake_context())
+        pyterm_main._send_command("echo hi", path="/tmp", suppress_broadcast=broadcast, timeout=2.5, ctx=fake_context())
     )
 
     assert result == CommandResult(
         status="success",
         command="echo actual",
         exit_code=0,
-        broadcast=True,
+        suppress_broadcast=broadcast,
         path="/tmp",
         timeout=2.5,
         output=" hello from terminal \n",
     )
-    assert state.calls == [{"command": "echo hi", "broadcast": True, "path": "/tmp", "timeout": 2.5}]
+    assert state.calls == [
+        {"command": "echo hi", "suppress_broadcast": expected_suppress_broadcast, "path": "/tmp", "timeout": 2.5}
+    ]
 
 
 def test_send_command_helper_falls_back_to_requested_command_when_status_has_no_command(
@@ -293,6 +273,7 @@ def test_send_command_helper_falls_back_to_requested_command_when_status_has_no_
 
     assert result.status == "success"
     assert result.command == "echo requested"
+    assert state.calls[0]["suppress_broadcast"] is True
 
 
 def test_send_command_helper_reports_unknown_when_shell_integration_status_missing(
@@ -311,9 +292,7 @@ def test_send_command_helper_reports_unknown_when_shell_integration_status_missi
     assert result.output == ""
 
 
-def test_send_command_helper_returns_error_result(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_send_command_helper_returns_error_result(monkeypatch: pytest.MonkeyPatch) -> None:
     state = DummyState(exc=RuntimeError("terminal unavailable"))
 
     async def fake_get_shared_client(**kwargs: Any) -> DummyClient:
@@ -327,16 +306,14 @@ def test_send_command_helper_returns_error_result(
         status="unknown_error",
         command="pwd",
         exit_code=1,
-        broadcast=False,
+        suppress_broadcast=False,
         path=None,
         timeout=0.5,
         output="terminal unavailable",
     )
 
 
-def test_interrupt_terminal_sends_ctrl_c_and_swallows_delivery_errors(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_interrupt_terminal_sends_ctrl_c_and_swallows_delivery_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     working_state = DummyState()
 
     async def get_working_state_for_session(session_id: str) -> DummyState:
@@ -356,17 +333,15 @@ def test_interrupt_terminal_sends_ctrl_c_and_swallows_delivery_errors(
     asyncio.run(pyterm_main._interrupt_terminal(broadcast=False, ctx=fake_context()))
 
 
-def test_send_command_tool_returns_text_content_on_success(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_send_command_tool_returns_text_content_on_success(monkeypatch: pytest.MonkeyPatch) -> None:
     async def fake_send_command(
-        command: str, *, path: str | None, broadcast: bool, timeout: float, ctx: Any
+        command: str, *, path: str | None, suppress_broadcast: bool, timeout: float, ctx: Any
     ) -> CommandResult:
         return CommandResult(
             status="success",
             command=command,
             exit_code=0,
-            broadcast=broadcast,
+            suppress_broadcast=suppress_broadcast,
             path=path,
             timeout=timeout,
             output="done",
@@ -374,7 +349,9 @@ def test_send_command_tool_returns_text_content_on_success(
 
     monkeypatch.setattr(pyterm_main, "_send_command", fake_send_command)
 
-    result = asyncio.run(pyterm_main.send_command(fake_context(), "date", path=None, broadcast=False, timeout=3.0))
+    result = asyncio.run(
+        pyterm_main.send_command(fake_context(), "date", path=None, suppress_broadcast=False, timeout=3.0)
+    )
     state = assert_state(result)
 
     assert len(result.content) == 1
@@ -383,9 +360,9 @@ def test_send_command_tool_returns_text_content_on_success(
 
     assert state["status"] == "success"
     assert state["command"] == "date"
-    assert state["broadcast"] is False
+    assert state["suppress_broadcast"] is False
     assert state["path"] is None
-    assert state["timeout"] == 3.0
+    assert state["timeout"] == pytest.approx(3.0)
     assert state["output"] == "done"
     assert state["is_done"] is True
     assert isinstance(state["command_id"], str)
@@ -394,17 +371,15 @@ def test_send_command_tool_returns_text_content_on_success(
     assert state["command_id"] in pyterm_main._COMPLETED_COMMANDS["test-session"].operations
 
 
-def test_send_command_tool_returns_structured_error(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_send_command_tool_returns_structured_error(monkeypatch: pytest.MonkeyPatch) -> None:
     async def fake_send_command(
-        command: str, *, path: str | None, broadcast: bool, timeout: float, ctx: Any
+        command: str, *, path: str | None, suppress_broadcast: bool, timeout: float, ctx: Any
     ) -> CommandResult:
         return CommandResult(
             status="unknown_error",
             command=command,
             exit_code=1,
-            broadcast=broadcast,
+            suppress_broadcast=suppress_broadcast,
             path=path,
             timeout=timeout,
             output="boom",
@@ -412,8 +387,10 @@ def test_send_command_tool_returns_structured_error(
 
     monkeypatch.setattr(pyterm_main, "_send_command", fake_send_command)
 
-    result = asyncio.run(pyterm_main.send_command(fake_context(), "date", path="/work", broadcast=True, timeout=3.0))
-    state = assert_state(result, True)
+    result = asyncio.run(
+        pyterm_main.send_command(fake_context(), "date", path="/work", suppress_broadcast=True, timeout=3.0)
+    )
+    state = assert_state(result, False)
 
     assert len(result.content) == 1
     assert result.content[0].type == "text"
@@ -421,9 +398,9 @@ def test_send_command_tool_returns_structured_error(
 
     assert state["status"] == "unknown_error"
     assert state["command"] == "date"
-    assert state["broadcast"] is True
+    assert state["suppress_broadcast"] is True
     assert state["path"] == "/work"
-    assert state["timeout"] == 3.0
+    assert state["timeout"] == pytest.approx(3.0)
     assert state["output"] == "boom"
     assert state["is_done"] is True
     assert isinstance(state["command_id"], str)
@@ -458,7 +435,7 @@ def test_operation_state_maps_terminal_task_failures(
                 session_id="test-session",
                 command="cmd",
                 path=None,
-                broadcast=False,
+                suppress_broadcast=False,
                 timeout=1.0,
                 task=task,
             ),
@@ -473,9 +450,7 @@ def test_operation_state_maps_terminal_task_failures(
     asyncio.run(scenario())
 
 
-def test_cli_inspect_runs_fastmcp_dev_with_project_relative_server(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_cli_inspect_runs_fastmcp_dev_with_project_relative_server(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[dict[str, Any]] = []
 
     def fake_run_cmd(arg_string: str, **kwargs: Any) -> None:
@@ -503,13 +478,11 @@ def test_cli_inspect_runs_fastmcp_dev_with_project_relative_server(
     ]
 
 
-def test_cli_generate_cli_builds_fastmcp_generate_cli_commands(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_cli_generate_cli_builds_fastmcp_generate_cli_commands(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
     monkeypatch.setattr(cli, "_run_cmd", calls.append)
 
-    cli.generate_cli(spec="src/pyterm_mcp/main.py", output="src/pyterm_mcp/auto_cli.py", force=True)
+    cli.generate_cli(spec="src/pyterm_mcp/main.py", output="src/pyterm_mcp/auto_cli.py", force=False)
     cli.generate_cli(spec="server.py", output="generated.py", force=True)
 
     assert calls == [
@@ -549,9 +522,7 @@ def test_run_cmd_prints_keyboard_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
     assert printed == ["\n[yellow]MCP inspector stopped.[/yellow]"]
 
 
-def test_generated_cli_prints_structured_tool_results(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_generated_cli_prints_structured_tool_results(monkeypatch: pytest.MonkeyPatch) -> None:
     printed_json: list[str] = []
     monkeypatch.setattr(auto_cli.console, "print_json", printed_json.append)
 
@@ -567,9 +538,7 @@ def test_generated_cli_prints_error_and_exits(monkeypatch: pytest.MonkeyPatch) -
     with pytest.raises(SystemExit) as exc:
         auto_cli._print_tool_result(
             fake_call_tool_result(
-                is_error=True,
-                structured_content=None,
-                content=[mcp.types.TextContent(type="text", text="boom")],
+                is_error=True, structured_content=None, content=[mcp.types.TextContent(type="text", text="boom")]
             )
         )
 
@@ -577,9 +546,7 @@ def test_generated_cli_prints_error_and_exits(monkeypatch: pytest.MonkeyPatch) -
     assert printed == ["[bold red]Error:[/bold red] boom"]
 
 
-def test_generated_cli_call_tool_filters_empty_optional_arguments(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_generated_cli_call_tool_filters_empty_optional_arguments(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[dict[str, Any]] = []
     printed: list[Any] = []
 
@@ -618,9 +585,7 @@ def test_generated_cli_call_tool_filters_empty_optional_arguments(
     assert len(printed) == 1
 
 
-def test_generated_cli_tool_wrappers_parse_json_arguments(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_generated_cli_tool_wrappers_parse_json_arguments(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, dict[str, Any]]] = []
 
     async def fake_call_tool(tool_name: str, arguments: dict[str, Any]) -> None:
@@ -629,18 +594,9 @@ def test_generated_cli_tool_wrappers_parse_json_arguments(
     monkeypatch.setattr(auto_cli, "_call_tool", fake_call_tool)
 
     asyncio.run(auto_cli.send_command(command="pwd", path='"/tmp/project"', broadcast=True, timeout=2.5))
-    asyncio.run(auto_cli.cancel_command(command_id="null"))
+    asyncio.run(auto_cli.get_selection())
 
     assert calls == [
-        (
-            "send_command",
-            {
-                "command": "pwd",
-                "path": "/tmp/project",
-                "broadcast": True,
-                "timeout": 2.5,
-                "response_timeout": 0.5,
-            },
-        ),
-        ("cancel_command", {"command_id": None}),
+        ("send_command", {"command": "pwd", "path": "/tmp/project", "broadcast": True, "timeout": 2.5}),
+        ("get_selection", {}),
     ]

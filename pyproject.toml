@@ -3,7 +3,7 @@ name = "pyterm-mcp"
 version = "0.1.0"
 description = "A reliable iTerm MCP server that leverages the iTerm2 Python API."
 readme = "README.md"
-requires-python = ">= 3.10"
+requires-python = ">= 3.11"
 license = "MIT"
 authors = [{ name = "Nicholas Corbin", email = "nickcorbin17@yahoo.com" }]
 maintainers = [{ name = "Nicholas Corbin", email = "nickcorbin17@yahoo.com" }]
@@ -14,7 +14,6 @@ classifiers = [
   "Operating System :: MacOS :: MacOS X",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
-  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
@@ -24,12 +23,11 @@ classifiers = [
   "Topic :: Terminals",
 ]
 dependencies = [
-  "fastmcp>=4.1.4",
+  "fastmcp>=4.2.6",
   "iterm2-api-wrapper",
-  "loguru>=0.7.3",
-  "pydantic==2.14.2",
+  "loguru>=0.8.0",
+  "pydantic==2.14.4",
   "python-dotenv==1.2.4",
-  "toml>=0.10.2",
 ]
 
 [project.urls]
@@ -48,7 +46,7 @@ custom_packages = []
 [dependency-groups]
 dev = [
   "alabaster==1.0.0",
-  "fastmcp[apps]>=4.1.4",
+  "fastmcp[apps]>=4.2.6",
   "furo==2025.12.19",
   "ipython>=8.39.0",
   "myst-parser==4.0.1",
@@ -63,7 +61,7 @@ dev = [
 ci = ["pyright", "ruff"]
 
 [build-system]
-requires = ["uv_build >= 0.13.0, <=0.13.6"]
+requires = ["uv_build >= 0.13.12, < 0.14"]
 build-backend = "uv_build"
 
 [tool.pytest.ini_options]

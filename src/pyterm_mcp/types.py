@@ -14,13 +14,10 @@ class SupportsSessionId(Protocol):
 
 
 class CommandResult(BaseModel):
-    status: CommandStatus = Field(
-        ...,
-        description="The status of the command execution, either 'success' or 'error'.",
-    )
+    status: CommandStatus = Field(..., description="The status of the command execution, either 'success' or 'error'.")
     command: str = Field(..., description="The command that was executed.")
     exit_code: int = Field(..., description="The exit code returned by the command execution.")
-    broadcast: bool = Field(..., description="Whether the command was broadcast to all sessions.")
+    suppress_broadcast: bool = Field(..., description="Whether broadcasting was suppressed.")
     path: str | None = Field(None, description="The working directory in which the command was executed.")
     timeout: float = Field(..., description="The timeout for the command execution.")
     output: str = Field(..., description="The output of the command execution.")
@@ -38,7 +35,7 @@ class CommandState(BaseModel):
     status: CommandStatus = Field(..., description="Current command operation status.")
     command: str | None = Field(None, description="Command associated with this operation.")
     exit_code: int | None = Field(None, description="The exit code returned by the command execution.")
-    broadcast: bool = Field(False, description="Whether the command was broadcast.")
+    suppress_broadcast: bool = Field(False, description="Whether broadcasting was suppressed.")
     path: str | None = Field(None, description="Working directory used for the command.")
     timeout: float | None = Field(None, description="Command execution timeout.")
     output: str = Field("", description="Latest output, error, or status message.")
@@ -55,7 +52,7 @@ class CommandOperation:
     session_id: str
     command: str
     path: str | None
-    broadcast: bool
+    suppress_broadcast: bool
     timeout: float
     task: asyncio.Task[CommandResult]
 

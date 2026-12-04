@@ -108,21 +108,14 @@ class MultiConsole:
 
 
 console: MultiConsole = MultiConsole(
-    file_console=_file_console,
-    html_console=_html_console,
-    terminal_console=_terminal_console,
+    file_console=_file_console, html_console=_html_console, terminal_console=_terminal_console
 )
 
 
-def _linkify_text(
-    obj: Path | Text | str | ConsoleRenderable | RichCast,
-) -> Text | ConsoleRenderable | RichCast:
+def _linkify_text(obj: Path | Text | str | ConsoleRenderable | RichCast) -> Text | ConsoleRenderable | RichCast:
     if isinstance(obj, Path):
         resolved = obj.expanduser().resolve()
-        for base in (
-            Path(__file__).resolve().parents[3],
-            Path(__file__).resolve().parents[1],
-        ):
+        for base in (Path(__file__).resolve().parents[3], Path(__file__).resolve().parents[1]):
             try:
                 label = resolved.relative_to(base)
                 break
@@ -379,7 +372,7 @@ def _inject_html_theme(html: str, css: str) -> str:
 def _format_duration(seconds: float) -> str:
     """Format duration in human-readable form."""
     if seconds < 0.001:
-        return f"{seconds * 1_000_000:.0f}µs"
+        return f"{seconds * 1_000_000:.0f}µs"  # ruff: ignore[ambiguous-unicode-character-string]
     elif seconds < 1:
         return f"{seconds * 1000:.1f}ms"
     elif seconds < 60:
@@ -433,7 +426,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     )
 
 
-@pytest.fixture(autouse=True, scope="session")
+@pytest.fixture(scope="session")
 def log_session_start_and_end(request: pytest.FixtureRequest) -> Generator:
     config = request.config
     session = request.session
@@ -445,10 +438,7 @@ def log_session_start_and_end(request: pytest.FixtureRequest) -> Generator:
     env_table = Table(show_header=False, box=None, padding=(0, 2))
     env_table.add_column("Key", style="dim")
     env_table.add_column("Value")
-    env_table.add_row(
-        "Python",
-        f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
-    )
+    env_table.add_row("Python", f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")
     env_table.add_row("Platform", platform.platform())
     env_table.add_row("Root", _linkify_text(config.rootpath))
     env_table.add_row("Log File", _linkify_text(log_path))
@@ -487,21 +477,14 @@ def log_session_start_and_end(request: pytest.FixtureRequest) -> Generator:
     summary.append(f"  ⏱ {duration}", style="dim")
 
     console.print()
-    console.print(
-        Panel(
-            summary,
-            title="[bold]Session Complete[/]",
-            border_style=status_style,
-            padding=(0, 2),
-        )
-    )
+    console.print(Panel(summary, title="[bold]Session Complete[/]", border_style=status_style, padding=(0, 2)))
     console.print()
 
     # Save HTML version with colors
     console.save_html(html_path, bool(request.config.getoption("SHOW_HTML_LOG", False)))
 
 
-@pytest.fixture(autouse=True, scope="module")
+@pytest.fixture(scope="module")
 def log_module_start_and_end(request: pytest.FixtureRequest) -> Generator:
     module_name = request.module.__name__.replace("tests.", "")
     module_path = Path(request.module.__file__).name
@@ -515,7 +498,7 @@ def log_module_start_and_end(request: pytest.FixtureRequest) -> Generator:
     console.rule(style="blue")
 
 
-@pytest.fixture(autouse=True, scope="function")
+@pytest.fixture(scope="function")
 def log_test_start_and_end(request: pytest.FixtureRequest) -> Generator:
     assert isinstance(request.node, pytest.Function)
     test_name = request.node.originalname
@@ -529,7 +512,7 @@ def log_test_start_and_end(request: pytest.FixtureRequest) -> Generator:
         info_parts.append(f"[cyan]param=[/]{request.param!r}")
 
     # Markers (only if present)
-    markers = [m.name for m in request.node.iter_markers() if m.name not in ("usefixtures",)]
+    markers = [m.name for m in request.node.iter_markers() if m.name != "usefixtures"]
     if markers:
         info_parts.append(f"[yellow]markers=[/]{', '.join(markers)}")
 
