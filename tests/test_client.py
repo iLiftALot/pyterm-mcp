@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -13,16 +14,15 @@ class DummyState:
     marker: str = "initial"
     setup_kwargs: dict[str, Any] | None = None
 
-    refresh_callback: Any = None
     ensure_state_calls: int = 0
     ensure_state_exc: Exception | None = None
 
-    _event_loop: Any = None
-    _refresh_callback: Any = None
-    _ensure_state: Any = None
-    _refresh_from: Any = None
+    _event_loop: asyncio.AbstractEventLoop | None = None
+    _refresh_callback: Callable[[], Awaitable[DummyState]] | Awaitable[DummyState] | None = None
 
-    async def ensure_state(self, refresh_callback: Any = None) -> None:
+    async def _ensure_state(
+        self, refresh_callback: Callable[[], Awaitable[DummyState]] | Awaitable[DummyState] | None = None
+    ) -> None:
         self.ensure_state_calls += 1
         if self.ensure_state_exc is None:
             return
@@ -30,16 +30,16 @@ class DummyState:
         self.ensure_state_exc = None
         raise exc
 
-    def refresh_from(self, new_state: Any) -> None:
-        assert isinstance(new_state, DummyState)
+    def _refresh_from(self, new_state: DummyState) -> None:
         self.marker = new_state.marker
         self.setup_kwargs = new_state.setup_kwargs
-        self.refresh_callback = new_state.refresh_callback
+        self._event_loop = new_state._event_loop
+        self._refresh_callback = new_state._refresh_callback
 
 
 @dataclass
 class FailingRefreshState(DummyState):
-    def refresh_from(self, new_state: Any) -> None:
+    def _refresh_from(self, new_state: DummyState) -> None:
         raise RuntimeError("refresh_from failed")
 
 
@@ -50,7 +50,7 @@ class DummyGateway(ITermGateway[DummyState]):
 
     async def create_state(self, **kwargs: Any) -> DummyState:
         self.calls.append(kwargs)
-        state = self._states.pop(0) if self._states else DummyState()
+        state = self._states.pop(0)
         state.setup_kwargs = dict(kwargs)
         return state
 
@@ -61,15 +61,12 @@ def stop_client(client: iTermClient[Any]) -> None:
 
 def test_client_initializes_state_and_thread() -> None:
     gateway = DummyGateway([DummyState(marker="boot")])
-    client: iTermClient[DummyState] = iTermClient(
-        gateway=gateway,
-        debug=True,
-        new_tab=False,  # , select_tab=True, order_window_front=False
-    )
+    client: iTermClient[DummyState] = iTermClient(gateway=gateway, debug=True, new_tab=False)
+
     try:
         assert client._thread.is_alive()
         assert client.state.marker == "boot"
-        assert gateway.calls == [{"debug": True, "new_tab": False, "select_tab": True, "order_window_front": False}]
+        assert gateway.calls == [{"debug": True, "new_tab": False}]
     finally:
         stop_client(client)
 
@@ -94,7 +91,7 @@ def test_get_state_refreshes_state_on_ensure_state_error() -> None:
     client: iTermClient[DummyState] = iTermClient(gateway=gateway)
     try:
         state = client.get_state()
-        assert state is client.state
+        assert state is client.state is initial
         assert state.marker == "refreshed"
         assert state.ensure_state_calls == 1
         assert len(gateway.calls) == 2
@@ -113,6 +110,7 @@ def test_get_state_replaces_state_when_in_place_refresh_fails() -> None:
         assert state is refreshed
         assert client.state is refreshed
         assert state.marker == "replacement"
+        assert initial.ensure_state_calls == 1
         assert len(gateway.calls) == 2
     finally:
         stop_client(client)
