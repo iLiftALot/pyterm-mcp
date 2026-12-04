@@ -15,9 +15,9 @@ from fastmcp.tools import ToolResult
 
 # from iterm2.lifecycle import EachSessionOnceMonitor
 from iterm2_api_wrapper import CommandExecutionResult, CommandExecutionStatus, get_shared_client, iTermState
+from iterm2_api_wrapper.core.typings import HexCodeKey
+from mcp_types import ImageContent
 
-# from mcp.types import TextContent, Tool
-# from mcp_types import ...
 from pyterm_mcp.logger import get_logger
 from pyterm_mcp.types import (
     CommandOperation,
@@ -61,11 +61,7 @@ async def _get_state_for_session(session_id: str) -> iTermState:
     profile_name: str | None = _ENV.get("IT2_DEFAULT_PROFILE", None)
     debug: bool = _ENV.get("IT2_DEBUG", "0").lower() in {"1", "true", "yes"}
 
-    logger.debug({
-        "profile": profile_name,
-        "debug": debug,
-        "session_id": session_id,
-    })
+    logger.debug({"profile": profile_name, "debug": debug, "session_id": session_id})
 
     client = await get_shared_client(
         service_name="pyterm-mcp", extra_id=session_id, dedicated_profile_name=profile_name, debug=debug
@@ -197,7 +193,7 @@ def _operation_state(command_id: str) -> CommandState:
     if op is None:
         return CommandState(
             command=None,
-            broadcast=False,
+            suppress_broadcast=False,
             path=None,
             exit_code=None,
             timeout=None,
@@ -215,7 +211,7 @@ def _operation_state(command_id: str) -> CommandState:
             status="running",
             command=op.command,
             exit_code=None,
-            broadcast=op.broadcast,
+            suppress_broadcast=op.suppress_broadcast,
             path=op.path,
             timeout=op.timeout,
             output="Command is still running.",
@@ -232,7 +228,7 @@ def _operation_state(command_id: str) -> CommandState:
             status="running",
             command=op.command,
             exit_code=None,
-            broadcast=op.broadcast,
+            suppress_broadcast=op.suppress_broadcast,
             path=op.path,
             timeout=op.timeout,
             output="Result not yet available.",
@@ -245,7 +241,7 @@ def _operation_state(command_id: str) -> CommandState:
             status="cancelled",
             command=op.command,
             exit_code=None,
-            broadcast=op.broadcast,
+            suppress_broadcast=op.suppress_broadcast,
             path=op.path,
             timeout=op.timeout,
             output="Command was cancelled.",
@@ -258,7 +254,7 @@ def _operation_state(command_id: str) -> CommandState:
             status="timeout",
             command=op.command,
             exit_code=None,
-            broadcast=op.broadcast,
+            suppress_broadcast=op.suppress_broadcast,
             path=op.path,
             timeout=op.timeout,
             output=str(exc),
@@ -271,7 +267,7 @@ def _operation_state(command_id: str) -> CommandState:
             status="unknown_error",
             command=op.command,
             exit_code=None,
-            broadcast=op.broadcast,
+            suppress_broadcast=op.suppress_broadcast,
             path=op.path,
             timeout=op.timeout,
             output=str(exc),
@@ -284,7 +280,7 @@ def _operation_state(command_id: str) -> CommandState:
         status=result.status,
         command=result.command,
         exit_code=result.exit_code,
-        broadcast=result.broadcast,
+        suppress_broadcast=result.suppress_broadcast,
         path=result.path,
         timeout=result.timeout,
         output=result.output,
@@ -300,12 +296,12 @@ def _operation_state_and_archive_if_done(command_id: str) -> CommandState:
 
 
 def _start_command_operation(
-    command: str, *, path: str | None, broadcast: bool, timeout: float, ctx: SupportsSessionId
+    command: str, *, path: str | None, suppress_broadcast: bool, timeout: float, ctx: SupportsSessionId
 ) -> CommandState:
     session_id = ctx.session_id
     command_id = _build_command_id(uuid4().hex, session_id)
     task = asyncio.create_task(
-        _send_command(command, path=path, broadcast=broadcast, timeout=timeout, ctx=ctx),
+        _send_command(command, path=path, suppress_broadcast=suppress_broadcast, timeout=timeout, ctx=ctx),
         name=f"pyterm-mcp:{command_id}",
     )
     task.add_done_callback(lambda _: _archive_completed_operation(command_id))
@@ -314,7 +310,7 @@ def _start_command_operation(
         session_id=session_id,
         command=command,
         path=path,
-        broadcast=broadcast,
+        suppress_broadcast=suppress_broadcast,
         timeout=timeout,
         task=task,
     )
@@ -323,12 +319,7 @@ def _start_command_operation(
 
 
 async def _run_command_operation_and_wait(
-    command: str,
-    *,
-    path: str | None,
-    broadcast: bool,
-    timeout: float,
-    ctx: SupportsSessionId,
+    command: str, *, path: str | None, suppress_broadcast: bool, timeout: float, ctx: SupportsSessionId
 ) -> ToolResult:
     """Start a tracked command operation and wait for its terminal state.
 
@@ -337,11 +328,7 @@ async def _run_command_operation_and_wait(
     that task reaches a terminal state before returning its ToolResult.
     """
     started_state: CommandState = _start_command_operation(
-        command,
-        path=path,
-        broadcast=broadcast,
-        timeout=timeout,
-        ctx=ctx,
+        command, path=path, suppress_broadcast=suppress_broadcast, timeout=timeout, ctx=ctx
     )
     op: CommandOperation | None = _get_operation(_RUNNING_COMMANDS, started_state.command_id)
     if op is None:
@@ -353,18 +340,20 @@ async def _run_command_operation_and_wait(
     return _command_tool_result(final_state)
 
 
-async def _send_command(command, *, path=None, broadcast=False, timeout=10.0, ctx: SupportsSessionId) -> CommandResult:
+async def _send_command(
+    command, *, path=None, suppress_broadcast=False, timeout=10.0, ctx: SupportsSessionId
+) -> CommandResult:
     state = await _get_state_for_session(ctx.session_id)
 
     try:
         output: CommandExecutionResult = await state.run_command(
-            command=command, broadcast=broadcast, path=path, timeout=timeout
+            command=command, suppress_broadcast=not suppress_broadcast, path=path, timeout=timeout
         )
         return CommandResult(
             status=_configure_status(output.status),
             command=output.status.command if output.status and output.status.command else command,
             exit_code=output.status.code if output.status and output.status.code is not None else 0,
-            broadcast=broadcast,
+            suppress_broadcast=suppress_broadcast,
             path=path,
             timeout=timeout,
             output=output.output,
@@ -374,7 +363,7 @@ async def _send_command(command, *, path=None, broadcast=False, timeout=10.0, ct
             status="unknown_error",
             command=command,
             exit_code=1,
-            broadcast=broadcast,
+            suppress_broadcast=suppress_broadcast,
             path=path,
             timeout=timeout,
             output=str(e),
@@ -384,8 +373,16 @@ async def _send_command(command, *, path=None, broadcast=False, timeout=10.0, ct
 # TODO
 #   Handle edge cases where the session (referenced by session_id) is referencing
 #   the wrong tab/session (where there is no/the wrong selection)
-@mcp.tool(title="Get Terminal Selection")
+@mcp.tool(title="Get Terminal Selection", description="Retrieve the current selection from the user's terminal.")
 async def get_selection(ctx: Context) -> str:
+    """Get the current selection from the user's terminal.
+
+    If the current session does not have a selection, all selections from other
+    sessions will be returned if available.
+
+    :return: The currently selected text in the terminal.
+    :rtype: `str`
+    """
     state = await _get_state_for_session(ctx.session_id)
     selection = await state.get_selection()
 
@@ -400,13 +397,70 @@ async def get_selection(ctx: Context) -> str:
     return selection
 
 
+@mcp.tool(title="Send Escape Sequence", description="Send an escape sequence to the user's terminal.")
+async def sendEscapeSequence(
+    ctx: Context, sequence: list[HexCodeKey], broadcast: bool = False, timeout: float = 2.0, wait: bool = False
+):
+    """Send one or more escape/control sequences to the session.
+
+    Each argument may be a :obj:`HexCodeKey` or a raw string.
+
+    The sequence elements are concatenated in order, so
+    ``send_escape_sequence(["ESC", "B"])`` sends ``"\\x1bb"``.
+
+    :param sequence: List of :obj:`HexCodeKey`, and/or raw strings.
+    :type sequence: `list[HexCodeKey]`
+    :param broadcast: If `False`, suppress broadcast to other sessions.
+    :type broadcast: `bool`, optional, default=`False`
+    :param timeout: Seconds to wait when ``wait=True``.
+    :type timeout: `float`, optional, default=2.0
+    :param wait: If `False`, return immediately after writing. If `True`,
+        wait for a prompt/command event or terminal content change.
+    :type wait: `bool`, optional, default=`False`
+
+    :returns: `True` if written, or if a response/change was detected when waiting.
+    :rtype: `bool`
+    """
+
+    state = await _get_state_for_session(ctx.session_id)
+    result = await state.send_escape_sequence(*sequence, broadcast=broadcast, timeout=timeout, wait=wait)
+
+    logger.debug({
+        "context": "sendEscapeSequence tool",
+        "session_id": ctx.session_id,
+        "client_id": ctx.client_id,
+        "iterm_session_id": state.session.session_id,
+        "sequence": sequence,
+        "result": result,
+    })
+
+    return result
+
+
+# TODO: ...
+# @mcp.resource("resource://sendEscapeSequence")
+# async def send_escape_sequence_resource(ctx: Context) -> None:
+#     """Resource endpoint for the sendEscapeSequence tool."""
+
+
+@mcp.tool
+async def get_screenshot(ctx: Context) -> ToolResult:
+    """Get a screenshot of the terminal in its current state.
+
+    :return: A ToolResult containing the screenshot.
+    :rtype: ToolResult
+    """
+
+    state = await _get_state_for_session(ctx.session_id)
+    result = await state.get_screenshot()
+    image_content: ImageContent = ImageContent(type="image", mime_type="image/png", data=result.base64_data)
+
+    return ToolResult(content=[image_content])
+
+
 @mcp.tool(title="Send Command", description="Send a command to the user's terminal.")
 async def send_command(
-    ctx: Context,
-    command: str,
-    path: str | None = None,
-    broadcast: bool = False,
-    timeout: float = 5.0,
+    ctx: Context, command: str, path: str | None = None, suppress_broadcast: bool = False, timeout: float = 5.0
 ) -> ToolResult:
     """Send a command to the user's terminal and return the output.
 
@@ -417,8 +471,8 @@ async def send_command(
     :type command: `str`
     :param path: The working directory in which to run the command.
     :type path: `str | None`, default=None
-    :param broadcast: Whether to broadcast the command to all users.
-    :type broadcast: `bool`, default=False
+    :param suppress_broadcast: Whether to suppress broadcasting.
+    :type suppress_broadcast: `bool`, default=False
     :param timeout: The maximum amount of time to wait between terminal content updates.
         If the timeout is reached and the terminal contents HAVE NOT updated, it is timed out.
         If the timeout is reached and the terminal contents HAVE updated, the timeout is reset
@@ -430,11 +484,7 @@ async def send_command(
     """
 
     return await _run_command_operation_and_wait(
-        command,
-        path=path,
-        broadcast=broadcast,
-        timeout=timeout,
-        ctx=ctx,
+        command, path=path, suppress_broadcast=suppress_broadcast, timeout=timeout, ctx=ctx
     )
 
 
